@@ -1,0 +1,230 @@
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+#include <Wire.h>
+
+// --- PIN DEFINITIONS ---
+// Driver A (Front)
+#define FL_EN 3
+#define FL_IN1 2
+#define FL_IN2 4
+#define FR_IN1 7
+#define FR_IN2 8
+#define FR_EN 5
+
+// Driver B (Back)
+#define BL_EN 6
+#define BL_IN1 A0
+#define BL_IN2 A1
+#define BR_IN1 A2
+#define BR_IN2 A3
+#define BR_EN 9
+
+// Ultrasonic Sensor (Right Side)
+#define TRIG_PIN 12
+#define ECHO_PIN 11
+
+// --- TUNING SETTINGS ---
+#define SPEED_FWD 75       
+#define SPEED_SLIDE 95    
+#define WALL_DIST 20       
+#define REQUIRED_GAP_TIME 1500  
+#define CENTER_REV_TIME   750   
+
+// --- GYRO SETTINGS ---
+Adafruit_MPU6050 mpu;
+float currentYaw = 0;           
+unsigned long lastGyroTime = 0; 
+float Kp = 5.0;                 
+float gyroZ_error = 0.0;        // NEW: Stores the natural resting error of the sensor
+
+bool hasParked = false; 
+
+void setup() {
+  // Motor Pins
+  pinMode(FL_EN, OUTPUT); pinMode(FL_IN1, OUTPUT); pinMode(FL_IN2, OUTPUT);
+  pinMode(FR_EN, OUTPUT); pinMode(FR_IN1, OUTPUT); pinMode(FR_IN2, OUTPUT);
+  pinMode(BL_EN, OUTPUT); pinMode(BL_IN1, OUTPUT); pinMode(BL_IN2, OUTPUT);
+  pinMode(BR_EN, OUTPUT); pinMode(BR_IN1, OUTPUT); pinMode(BR_IN2, OUTPUT);
+
+  // Sensor Pins
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+
+  // Initialize Gyro
+  if (!mpu.begin()) {
+    while (1); 
+  }
+  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setGyroRange(MPU6050_RANGE_500_DEG);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+  
+  // --- STARTUP & CALIBRATION SEQUENCE ---
+  // The car must be completely still during this part!
+  delay(1000); // Give the robot 1 second to settle after you put it down
+  
+  calibrateGyro(); // Takes exactly 1 second to measure the error
+  
+  delay(1000); // 3
+  delay(1000); // 4
+  delay(1000); // 5... GO!
+
+  lastGyroTime = millis(); 
+}
+
+void loop() {
+  if (hasParked == false) {
+    findGapAndPark();
+    hasParked = true; 
+  }
+  stopCar();
+}
+
+// --- THE SMART PARKING LOGIC ---
+void findGapAndPark() {
+  long gapStartTime = 0;
+  bool isGapDetected = false;
+  
+  while (true) {
+    driveStraight(SPEED_FWD);
+    
+    int distance = getDistance();
+    
+    if (distance < WALL_DIST) {
+      if (isGapDetected) {
+        isGapDetected = false; 
+        gapStartTime = 0;
+      }
+    } 
+    else {
+      if (!isGapDetected) {
+        gapStartTime = millis();
+        isGapDetected = true;
+      } else {
+        if (millis() - gapStartTime >= REQUIRED_GAP_TIME) {
+          stopCar();
+          delay(1000);
+          
+          parkManeuver(); 
+          return; 
+        }
+      }
+    }
+    delay(50); 
+  }
+}
+
+void parkManeuver() {
+  currentYaw = 0; 
+  
+  long revStart = millis();
+  while(millis() - revStart < CENTER_REV_TIME) {
+     driveBackward(SPEED_FWD);
+  }
+  stopCar();
+  delay(1000);
+
+  slideRight(SPEED_SLIDE);
+  delay(1500); 
+  stopCar();
+}
+
+// --- NEW: GYRO CALIBRATION ---
+void calibrateGyro() {
+  float totalZ = 0;
+  // Take 500 rapid readings while the car is sitting completely still
+  for (int i = 0; i < 500; i++) {
+    sensors_event_t a, g, temp;
+    mpu.getEvent(&a, &g, &temp);
+    totalZ += g.gyro.z;
+    delay(2); // 500 loops * 2ms = 1 second of calibration
+  }
+  // Find the average error
+  gyroZ_error = totalZ / 500.0;
+}
+
+// --- GYRO YAW TRACKING ---
+void updateYaw() {
+  sensors_event_t a, g, temp;
+  mpu.getEvent(&a, &g, &temp);
+  
+  unsigned long currentTime = millis();
+  float dt = (currentTime - lastGyroTime) / 1000.0; 
+  lastGyroTime = currentTime;
+  
+  // NEW: Subtract the resting error before converting to degrees
+  float true_z_rate = (g.gyro.z - gyroZ_error) * 57.2958; 
+  
+  if (abs(true_z_rate) > 1.0) {
+    currentYaw += true_z_rate * dt; 
+  }
+}
+
+// --- MOTOR MOVEMENTS ---
+void driveStraight(int baseSpeed) {
+  updateYaw(); 
+  int correction = currentYaw * Kp;
+  
+  int leftSpeed = baseSpeed + correction;
+  int rightSpeed = baseSpeed - correction;
+
+  leftSpeed = constrain(leftSpeed, 0, 255);
+  rightSpeed = constrain(rightSpeed, 0, 255);
+
+  motorControl(1, leftSpeed, true);  
+  motorControl(3, leftSpeed, true);  
+  motorControl(2, rightSpeed, true); 
+  motorControl(4, rightSpeed, true); 
+}
+
+void driveBackward(int baseSpeed) {
+  updateYaw(); 
+  int correction = currentYaw * Kp;
+  
+  int leftSpeed = baseSpeed - correction;
+  int rightSpeed = baseSpeed + correction;
+
+  leftSpeed = constrain(leftSpeed, 0, 255);
+  rightSpeed = constrain(rightSpeed, 0, 255);
+
+  motorControl(1, leftSpeed, false); 
+  motorControl(3, leftSpeed, false); 
+  motorControl(2, rightSpeed, false); 
+  motorControl(4, rightSpeed, false); 
+}
+
+void slideRight(int speed) {
+  motorControl(1, speed, true);  
+  motorControl(2, speed, false); 
+  motorControl(3, speed, false); 
+  motorControl(4, speed, true);  
+}
+
+void stopCar() {
+  digitalWrite(FL_EN, LOW); digitalWrite(FR_EN, LOW);
+  digitalWrite(BL_EN, LOW); digitalWrite(BR_EN, LOW);
+  analogWrite(FL_EN, 0); analogWrite(FR_EN, 0);
+  analogWrite(BL_EN, 0); analogWrite(BR_EN, 0);
+}
+
+// Motor Helper: 1=FL, 2=FR, 3=BL, 4=BR
+void motorControl(int motor, int speed, bool fwd) {
+  int in1, in2, en;
+  if (motor == 1) { in1 = FL_IN1; in2 = FL_IN2; en = FL_EN; }
+  else if (motor == 2) { in1 = FR_IN1; in2 = FR_IN2; en = FR_EN; }
+  else if (motor == 3) { in1 = BL_IN1; in2 = BL_IN2; en = BL_EN; }
+  else if (motor == 4) { in1 = BR_IN1; in2 = BR_IN2; en = BR_EN; }
+
+  digitalWrite(in1, fwd ? HIGH : LOW);
+  digitalWrite(in2, fwd ? LOW : HIGH);
+  analogWrite(en, speed);
+}
+
+// --- SENSOR HELPER ---
+int getDistance() {
+  digitalWrite(TRIG_PIN, LOW); delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH); delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  long duration = pulseIn(ECHO_PIN, HIGH, 30000); 
+  if (duration == 0) return 100; 
+  return duration * 0.034 / 2;
+}

@@ -1,0 +1,83 @@
+#define FL_EN  3
+#define FL_IN1 2
+#define FL_IN2 4
+#define FR_EN  5
+#define FR_IN1 7
+#define FR_IN2 8
+#define BL_EN  6
+#define BL_IN1 A0
+#define BL_IN2 A1
+#define BR_EN  9
+#define BR_IN1 A2
+#define BR_IN2 A3
+
+// --- TUNE THESE ---
+#define DRIVE_SPEED  60    // was 150, now slow and controllable
+#define SLIDE_SPEED  70
+#define LEFT_TRIM    50    // left side boost to match right
+
+bool done = false;
+
+void stopCar() {
+  analogWrite(FL_EN, 0); analogWrite(FR_EN, 0);
+  analogWrite(BL_EN, 0); analogWrite(BR_EN, 0);
+  digitalWrite(FL_IN1,LOW); digitalWrite(FL_IN2,LOW);
+  digitalWrite(FR_IN1,LOW); digitalWrite(FR_IN2,LOW);
+  digitalWrite(BL_IN1,LOW); digitalWrite(BL_IN2,LOW);
+  digitalWrite(BR_IN1,LOW); digitalWrite(BR_IN2,LOW);
+}
+
+void driveForward(int speed) {
+  int L = constrain(speed + LEFT_TRIM, 0, 255);
+  int R = speed;
+
+  digitalWrite(FL_IN1, HIGH); digitalWrite(FL_IN2, LOW);
+  analogWrite(FL_EN, L);
+
+  digitalWrite(FR_IN1, HIGH); digitalWrite(FR_IN2, LOW);
+  analogWrite(FR_EN, R);
+
+  digitalWrite(BL_IN1, LOW);  digitalWrite(BL_IN2, HIGH); // flipped
+  analogWrite(BL_EN, L);
+
+  digitalWrite(BR_IN1, HIGH); digitalWrite(BR_IN2, LOW);
+  analogWrite(BR_EN, R);
+}
+
+void slideRight(int speed) {
+  int L = constrain(speed + LEFT_TRIM, 0, 255);
+  int R = speed;
+
+  digitalWrite(FL_IN1, HIGH); digitalWrite(FL_IN2, LOW);
+  analogWrite(FL_EN, L);
+
+  digitalWrite(FR_IN1, LOW);  digitalWrite(FR_IN2, HIGH);
+  analogWrite(FR_EN, R);
+
+  digitalWrite(BL_IN1, HIGH); digitalWrite(BL_IN2, LOW);
+  analogWrite(BL_EN, L);
+
+  digitalWrite(BR_IN1, LOW);  digitalWrite(BR_IN2, HIGH);
+  analogWrite(BR_EN, R);
+}
+
+void setup() {
+  pinMode(FL_EN,OUTPUT); pinMode(FL_IN1,OUTPUT); pinMode(FL_IN2,OUTPUT);
+  pinMode(FR_EN,OUTPUT); pinMode(FR_IN1,OUTPUT); pinMode(FR_IN2,OUTPUT);
+  pinMode(BL_EN,OUTPUT); pinMode(BL_IN1,OUTPUT); pinMode(BL_IN2,OUTPUT);
+  pinMode(BR_EN,OUTPUT); pinMode(BR_IN1,OUTPUT); pinMode(BR_IN2,OUTPUT);
+  delay(3000);
+}
+
+void loop() {
+  if (!done) {
+    driveForward(DRIVE_SPEED);
+    delay(2000);
+    stopCar();
+    delay(500);
+    slideRight(SLIDE_SPEED);
+    delay(2000);
+    stopCar();
+    done = true;
+  }
+}
